@@ -39,30 +39,40 @@ export default function PokemonDetailScreen({ route, navigation }) {
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(null);
 
-  const fetchDetail = async () => {
+  const fetchDetail = () => {
     let isMounted = true;
+    const controller = new AbortController();
 
-    try {
-      setLoading(true);
-      setError(null);
+    (async () => {
+      try {
+        setLoading(true);
+        setError(null);
 
-      const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${pokemonId}`);
-      if (!res.ok) throw new Error(`Error del servidor: ${res.status}`);
-      const data = await res.json();
+        const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${pokemonId}`, {
+          signal: controller.signal,
+        });
 
-      if (isMounted) setPokemon(data);
-    } catch (err) {
-      if (isMounted) setError(err.message);
-    } finally {
-      if (isMounted) setLoading(false);
-    }
+        if (!res.ok) throw new Error(`Error del servidor: ${res.status}`);
 
-    return () => { isMounted = false; };
+        const data = await res.json();
+
+        if (isMounted) setPokemon(data);
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        if (isMounted) setError(err.message);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
   };
 
   useEffect(() => {
-    const cleanup = fetchDetail();
-    return cleanup;
+    return fetchDetail();
   }, [pokemonId]);
 
   const primaryType = pokemon?.types[0]?.type.name || 'normal';
