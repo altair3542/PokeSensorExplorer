@@ -1,9 +1,10 @@
 // src/components/PokemonCard.jsx
+import { memo } from 'react';
 import { View, Text, Image, TouchableOpacity } from 'react-native';
 import Card from './Card';
 import { formatPokedexNumber, getOfficialArtwork, TYPE_COLORS } from '../utils/pokeUtils';
 
-export default function PokemonCard({ pokemon, onPress }) {
+function PokemonCard({ pokemon, onPress }) {
   const { id, name, types } = pokemon;
 
   const primaryType = types[0]?.type.name || 'normal';
@@ -68,3 +69,5 @@ export default function PokemonCard({ pokemon, onPress }) {
     </TouchableOpacity>
   );
 }
+
+export default memo(PokemonCard);

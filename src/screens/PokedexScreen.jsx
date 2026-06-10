@@ -1,16 +1,19 @@
 // src/screens/PokedexScreen.jsx
 import { View, Text, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useState, useEffect, useCallback } from 'react';
-import Header from '../components/Header';
-import PokemonCard from '../components/PokemonCard';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import Header          from '../components/Header';
+import PokemonCard     from '../components/PokemonCard';
 import PokemonCardSkeleton from '../components/PokemonCardSkeleton';
+import SearchBar       from '../components/SearchBar';
+import TypeFilterBar   from '../components/TypeFilterBar';
+import useSearch       from '../hooks/useSearch';
 
-const LIMIT  = 20;
-const API    = 'https://pokeapi.co/api/v2/pokemon';
+const LIMIT = 20;
+const API   = 'https://pokeapi.co/api/v2/pokemon';
 
 export default function PokedexScreen({ navigation }) {
-  const [pokemons,    setPokemons]    = useState([]);
+  const [allPokemons, setAllPokemons] = useState([]);
   const [loading,     setLoading]     = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing,  setRefreshing]  = useState(false);
@@ -18,17 +21,26 @@ export default function PokedexScreen({ navigation }) {
   const [offset,      setOffset]      = useState(0);
   const [hasMore,     setHasMore]     = useState(true);
   const [total,       setTotal]       = useState(0);
+  const [typeFilter,  setTypeFilter]  = useState('all');
 
-  // ── Función principal de fetch ────────────────────────────────────────────
-  // append=false → reemplaza la lista (primer fetch o refresh)
-  // append=true  → agrega al final (scroll infinito)
+  // useSearch filtra los Pokémon cargados por nombre con debounce de 400ms
+  const { query, setQuery, results: byText } = useSearch(allPokemons, ['name'], 400);
+
+  // useMemo aplica el filtro de tipo sobre los resultados de la búsqueda
+  const displayPokemons = useMemo(() => {
+    if (typeFilter === 'all') return byText;
+    return byText.filter(p =>
+      p.types.some(({ type }) => type.name === typeFilter)
+    );
+  }, [byText, typeFilter]);
+
+  // ── Fetch paginado ─────────────────────────────────────────────────────────
   const fetchPage = useCallback(async (pageOffset, append) => {
     try {
       if (!append) setLoading(true);
       else         setLoadingMore(true);
       setError(null);
 
-      // Paso 1: listado paginado — obtiene nombre y URL de 20 Pokémon
       const listRes = await fetch(`${API}?limit=${LIMIT}&offset=${pageOffset}`);
       if (!listRes.ok) throw new Error(`Error del servidor: ${listRes.status}`);
       const listData = await listRes.json();
@@ -36,15 +48,11 @@ export default function PokedexScreen({ navigation }) {
       setTotal(listData.count);
       setHasMore(listData.next !== null);
 
-      // Paso 2: detalles en paralelo con Promise.all
-      // Lanza las 20 peticiones simultáneamente en vez de en secuencia
       const details = await Promise.all(
         listData.results.map(item => fetch(item.url).then(r => r.json()))
       );
 
-      // Paso 3: actualizar estado
-      setPokemons(prev => append ? [...prev, ...details] : details);
-
+      setAllPokemons(prev => append ? [...prev, ...details] : details);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -54,28 +62,30 @@ export default function PokedexScreen({ navigation }) {
     }
   }, []);
 
-  // ── Carga inicial al montar ───────────────────────────────────────────────
   useEffect(() => {
     fetchPage(0, false);
   }, [fetchPage]);
 
-  // ── Scroll infinito: cargar siguiente página ──────────────────────────────
+  // ── Scroll infinito ────────────────────────────────────────────────────────
+  // Solo cargar más si no hay búsqueda activa ni filtro de tipo aplicado
   const handleLoadMore = () => {
     if (loadingMore || !hasMore || loading) return;
+    if (query.trim() || typeFilter !== 'all')  return;
     const nextOffset = offset + LIMIT;
     setOffset(nextOffset);
     fetchPage(nextOffset, true);
   };
 
-  // ── Pull-to-refresh: volver al inicio ────────────────────────────────────
+  // ── Pull-to-refresh ────────────────────────────────────────────────────────
   const handleRefresh = () => {
     setRefreshing(true);
     setOffset(0);
     setHasMore(true);
+    setQuery('');
+    setTypeFilter('all');
     fetchPage(0, false);
   };
 
-  // ── Navegar al detalle ────────────────────────────────────────────────────
   const handlePokemonPress = (pokemon) => {
     navigation.navigate('PokemonDetail', {
       pokemonId:   pokemon.id,
@@ -84,7 +94,7 @@ export default function PokedexScreen({ navigation }) {
   };
 
   // ── Estado: skeleton de carga inicial ─────────────────────────────────────
-  if (loading && pokemons.length === 0) {
+  if (loading && allPokemons.length === 0) {
     return (
       <SafeAreaView className="flex-1 bg-surface">
         <Header title="Pokédex" subtitle="Cargando Pokémon..." />
@@ -94,19 +104,15 @@ export default function PokedexScreen({ navigation }) {
           numColumns={2}
           columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
           contentContainerStyle={{ paddingTop: 16 }}
-          renderItem={() => (
-            <View style={{ flex: 1 }}>
-              <PokemonCardSkeleton />
-            </View>
-          )}
+          renderItem={() => (<View style={{ flex: 1 }}><PokemonCardSkeleton /></View>)}
           scrollEnabled={false}
         />
       </SafeAreaView>
     );
   }
 
-  // ── Estado: error sin datos previos ──────────────────────────────────────
-  if (error && pokemons.length === 0) {
+  // ── Estado: error sin datos previos ───────────────────────────────────────
+  if (error && allPokemons.length === 0) {
     return (
       <SafeAreaView className="flex-1 bg-surface items-center justify-center px-6">
         <Text className="text-5xl mb-4">⚠️</Text>
@@ -123,20 +129,32 @@ export default function PokedexScreen({ navigation }) {
     );
   }
 
-  // ── Estado: éxito — lista con datos ──────────────────────────────────────
+  // ── Estado: éxito ─────────────────────────────────────────────────────────
   return (
     <SafeAreaView className="flex-1 bg-surface">
       <Header
         title="Pokédex"
-        subtitle={`${pokemons.length} de ${total} Pokémon`}
+        subtitle={`${displayPokemons.length} de ${total} Pokémon`}
       />
 
+      {/* Buscador */}
+      <View className="px-4 pt-3 pb-1">
+        <SearchBar
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Buscar Pokémon..."
+        />
+      </View>
+
+      {/* Filtros de tipo scrollables */}
+      <TypeFilterBar selected={typeFilter} onSelect={setTypeFilter} />
+
       <FlatList
-        data={pokemons}
+        data={displayPokemons}
         keyExtractor={(item) => item.id.toString()}
         numColumns={2}
         columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
-        contentContainerStyle={{ paddingTop: 16, paddingBottom: 24 }}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 24 }}
         showsVerticalScrollIndicator={false}
 
         renderItem={({ item }) => (
@@ -146,15 +164,35 @@ export default function PokedexScreen({ navigation }) {
           />
         )}
 
-        // Scroll infinito
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.5}
-
-        // Pull-to-refresh nativo
         onRefresh={handleRefresh}
         refreshing={refreshing}
 
-        // Spinner al final cuando carga más páginas
+        // Estado vacío cuando la búsqueda no tiene resultados
+        ListEmptyComponent={
+          <View className="flex-1 items-center justify-center py-20 px-6">
+            <Text className="text-4xl mb-4">🔍</Text>
+            <Text className="text-white font-semibold text-base mb-2">
+              Sin resultados
+            </Text>
+            <Text className="text-gray-400 text-sm text-center">
+              {query
+                ? `No hay Pokémon que coincidan con "${query}"`
+                : `No hay Pokémon de tipo ${typeFilter}`}
+            </Text>
+            <TouchableOpacity
+              onPress={() => { setQuery(''); setTypeFilter('all'); }}
+              className="mt-4 bg-accent rounded-xl py-2 px-5"
+              activeOpacity={0.8}
+            >
+              <Text className="text-gray-300 text-sm font-semibold">
+                Limpiar filtros
+              </Text>
+            </TouchableOpacity>
+          </View>
+        }
+
         ListFooterComponent={
           loadingMore
             ? <ActivityIndicator
